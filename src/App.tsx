@@ -91,10 +91,19 @@ function Main({ user, account, onAccount }: { user: AuthUser; account: Account; 
 
   if (data.loading) return <div className="splash">Carregando… 💪</div>
   if (!me) {
+    if (!data.loaded) {
+      return (
+        <div className="splash">
+          <p>Não deu para carregar o grupo {code}.</p>
+          {data.error && <p className="muted">{data.error}</p>}
+          <button className="btn primary" onClick={() => data.reload()}>Tentar de novo</button>
+          <button className="btn ghost" onClick={() => store.signOut()}>Sair</button>
+        </div>
+      )
+    }
     return (
       <div className="splash">
         <p>Você não faz parte do grupo {code}.</p>
-        {data.error && <p className="muted">{data.error}</p>}
         <button className="btn" onClick={() => onAccount({ ...account, groupCode: undefined })}>Entrar em outro grupo</button>
         <button className="btn ghost" onClick={() => store.signOut()}>Sair</button>
       </div>

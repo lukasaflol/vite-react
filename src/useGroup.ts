@@ -76,29 +76,54 @@ export function useGroup(groupCode: string) {
   const [reactions, setReactions] = useState<Reaction[]>([])
   const [customExercises, setCustom] = useState<CustomExercise[]>([])
   const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const reload = useCallback(async () => {
+    // Tenta de novo se a conexão cair (o Safari do iPhone mostra "Load failed")
+    const retry = async <T,>(fn: () => Promise<T>, tries = 3): Promise<T> => {
+      for (let i = 0; ; i++) {
+        try {
+          return await fn()
+        } catch (e) {
+          if (i >= tries - 1 || (e as { code?: string })?.code === 'permission-denied') throw e
+          await new Promise((r) => setTimeout(r, 600 * (i + 1)))
+        }
+      }
+    }
+    const problems: string[] = []
+    // Partes opcionais: se falharem, o resto do app continua funcionando
+    const optional = async <T,>(label: string, fn: () => Promise<T[]>): Promise<T[]> => {
+      try {
+        return await retry(fn)
+      } catch (e) {
+        problems.push(`${label}: ${describeError(e)}`)
+        return []
+      }
+    }
     try {
-      const [g, members, workouts, reacts, rules, activities, custom, trophies] = await Promise.all([
-        store.getGroup(groupCode),
-        store.getMembers(groupCode),
-        store.getWorkouts(groupCode),
-        store.getReactions(groupCode),
-        store.getRules(groupCode),
-        store.getActivities(groupCode),
-        store.getCustomExercises(groupCode),
-        store.getTrophies(groupCode),
+      const [g, members, workouts] = await Promise.all([
+        retry(() => store.getGroup(groupCode)),
+        retry(() => store.getMembers(groupCode)),
+        retry(() => store.getWorkouts(groupCode)),
+      ])
+      const [reacts, rules, activities, custom, trophies] = await Promise.all([
+        optional('reações', () => store.getReactions(groupCode)),
+        optional('regras', () => store.getRules(groupCode)),
+        optional('atividades', () => store.getActivities(groupCode)),
+        optional('exercícios', () => store.getCustomExercises(groupCode)),
+        optional('troféus', () => store.getTrophies(groupCode)),
       ])
       const d = { members, workouts, rules, activities, trophies }
       setGroup(g)
       setData(d)
       setReactions(reacts)
       setCustom(custom)
-      setError(null)
+      setLoaded(true)
+      setError(problems.length ? `Parte dos dados não carregou (${problems.join('; ')})` : null)
       return d
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erro ao carregar dados')
+      setError(describeError(e))
       return null
     } finally {
       setLoading(false)
@@ -118,5 +143,13 @@ export function useGroup(groupCode: string) {
 
   const built = useMemo(() => buildPlayers(data), [data])
 
-  return { group, data, reactions, customExercises, ...built, loading, error, reload }
+  return { group, data, reactions, customExercises, ...built, loading, loaded, error, reload }
+}
+
+function describeError(e: unknown) {
+  const code = (e as { code?: string })?.code
+  const msg = e instanceof Error ? e.message : String(e)
+  if (code === 'permission-denied') return 'sem permissão (confira se as regras do Firestore foram publicadas)'
+  if (/load failed|failed to fetch|network|unavailable/i.test(msg) || code === 'unavailable') return 'sem conexão com o servidor'
+  return code ? `${code}: ${msg}` : msg
 }

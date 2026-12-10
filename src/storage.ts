@@ -5,7 +5,7 @@ import {
 } from 'firebase/auth'
 import {
   collection, connectFirestoreEmulator, deleteDoc, doc, getDoc, getDocs, getFirestore, setDoc, updateDoc,
-} from 'firebase/firestore/lite'
+} from 'firebase/firestore'
 import { FIREBASE_CONFIG } from './firebaseConfig'
 import type {
   Account, Activity, CustomExercise, Group, Member, Reaction, RuleProposal, Trophy, Workout,
