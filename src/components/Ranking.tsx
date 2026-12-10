@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { fmtMinutes, fmtNum, fmtVolume, startOfMonth, startOfWeek, workoutReps, workoutVolume, type ScoredWorkout } from '../game'
+import { fmtMinutes, fmtNum, fmtVolume, startOfMonth, startOfWeek, workoutReps, workoutVolume, type ActiveRule, type ScoredActivity, type ScoredWorkout } from '../game'
 import type { Player } from '../useGroup'
 import { LevelBadge } from './Home'
 
 type Period = 'week' | 'month' | 'all'
-type Metric = 'xp' | 'level' | 'calories' | 'minutes' | 'volume' | 'reps' | 'workouts' | 'streak'
+type Metric = string
 
 const METRICS: { id: Metric; label: string; icon: string; fmt: (n: number) => string; periodic: boolean }[] = [
   { id: 'xp', label: 'XP', icon: '⚡', fmt: (n) => `${fmtNum(n)} XP`, periodic: true },
@@ -17,9 +17,10 @@ const METRICS: { id: Metric; label: string; icon: string; fmt: (n: number) => st
   { id: 'streak', label: 'Streak', icon: '🔥', fmt: (n) => `${n} dias`, periodic: false },
 ]
 
-function value(p: Player, metric: Metric, list: ScoredWorkout[]) {
+function value(p: Player, metric: Metric, list: ScoredWorkout[], acts: ScoredActivity[]) {
+  if (metric.startsWith('rule:')) return acts.filter((a) => a.ruleId === metric.slice(5)).reduce((s, a) => s + a.amount, 0)
   switch (metric) {
-    case 'xp': return list.reduce((a, w) => a + w.xp.total, 0)
+    case 'xp': return list.reduce((a, w) => a + w.xp.total, 0) + acts.reduce((a, x) => a + x.xp, 0)
     case 'level': return p.level.level
     case 'calories': return list.reduce((a, w) => a + w.calories, 0)
     case 'minutes': return list.reduce((a, w) => a + w.durationMin, 0)
@@ -27,19 +28,28 @@ function value(p: Player, metric: Metric, list: ScoredWorkout[]) {
     case 'reps': return list.reduce((a, w) => a + workoutReps(w), 0)
     case 'workouts': return list.length
     case 'streak': return p.stats.currentStreak
+    default: return 0
   }
 }
 
-export default function Ranking({ me, players }: { me: Player; players: Player[] }) {
+export default function Ranking({ me, players, active }: { me: Player; players: Player[]; active: ActiveRule[] }) {
   const [period, setPeriod] = useState<Period>('week')
   const [metric, setMetric] = useState<Metric>('xp')
-  const def = METRICS.find((m) => m.id === metric)!
+  const metrics = [
+    ...METRICS,
+    ...active.map((a) => ({
+      id: `rule:${a.rule.id}`, label: a.rule.name, icon: a.rule.icon, periodic: true,
+      fmt: (n: number) => `${fmtNum(n)} ${a.rule.unit}`,
+    })),
+  ]
+  const def = metrics.find((m) => m.id === metric) ?? METRICS[0]
   const from = period === 'week' ? startOfWeek() : period === 'month' ? startOfMonth() : new Date(0)
 
   const rows = players
     .map((p) => {
       const list = p.scored.filter((w) => new Date(w.performedAt) >= from)
-      return { p, v: value(p, metric, list) }
+      const acts = p.activities.filter((a) => new Date(a.performedAt) >= from)
+      return { p, v: value(p, def.id, list, acts) }
     })
     .sort((a, b) => b.v - a.v || b.p.stats.xp - a.p.stats.xp)
 
@@ -58,8 +68,8 @@ export default function Ranking({ me, players }: { me: Player; players: Player[]
         </div>
       )}
       <div className="chips">
-        {METRICS.map((m) => (
-          <button key={m.id} className={`chip ${metric === m.id ? 'sel' : ''}`} onClick={() => setMetric(m.id)}>
+        {metrics.map((m) => (
+          <button key={m.id} className={`chip ${def.id === m.id ? 'sel' : ''}`} onClick={() => setMetric(m.id)}>
             {m.icon} {m.label}
           </button>
         ))}

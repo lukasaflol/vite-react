@@ -1,13 +1,14 @@
-import { fmtNum, TIER_COLORS, type Medal, type TIERS, type XPBreakdown } from '../game'
+import { fmtNum, TIER_COLORS, type Medal, type TIERS } from '../game'
 
 export interface CelebrationData {
-  xp?: XPBreakdown
+  xp: number
   levelBefore: number
   levelAfter: number
   tierAfter: (typeof TIERS)[number]
   tierChanged: boolean
   newMedals: Medal[]
   prs: { name: string; weight: number }[]
+  newKingdoms: string[]
   streak: number
 }
 
@@ -21,14 +22,21 @@ export default function Celebration({ data, onClose }: { data: CelebrationData; 
             <i key={i} style={{ left: `${(i * 37) % 100}%`, animationDelay: `${(i % 8) * 0.12}s`, background: ['#facc15', '#f87171', '#60a5fa', '#4ade80', '#c084fc'][i % 5] }} />
           ))}
         </div>
-        <div className="cel-xp">+{fmtNum(data.xp?.total ?? 0)} XP</div>
-        {data.streak > 0 && <div className="cel-line">🔥 Streak de {data.streak} {data.streak === 1 ? 'dia' : 'dias'}</div>}
+        <div className="cel-xp">+{fmtNum(data.xp)} XP</div>
+        {data.streak > 0 && <div className="cel-line">🔥 Sequência de {data.streak} {data.streak === 1 ? 'dia' : 'dias'}</div>}
 
         {leveled && (
           <div className="cel-level" style={{ color: data.tierAfter.color }}>
             <small>LEVEL UP!</small>
             <div>Nível {data.levelBefore} → <b>{data.levelAfter}</b></div>
             {data.tierChanged && <div className="cel-tier">{data.tierAfter.icon} Agora você é {data.tierAfter.title}!</div>}
+          </div>
+        )}
+
+        {data.newKingdoms.length > 0 && (
+          <div className="cel-block">
+            <h4>👑 Nova coroa!</h4>
+            {data.newKingdoms.map((k) => <div key={k}>Você é o <b>Rei do {k}</b></div>)}
           </div>
         )}
 

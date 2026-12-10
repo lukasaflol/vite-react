@@ -1,20 +1,17 @@
 import { useEffect, useState } from 'react'
-import { newGroupCode, seedDemo, store, uid } from '../storage'
-import type { Group, Profile } from '../types'
+import { AVATARS, WEEKDAYS } from '../constants'
+import { authErrorMessage, newGroupCode, seedDemo, store, type AuthUser } from '../storage'
+import type { Group } from '../types'
 
-export const AVATARS = ['💪', '🦁', '🐺', '🐻', '🦍', '🐯', '🦅', '🐉', '🦈', '🐂', '🦊', '🐼', '🤖', '👽', '🔥', '⚡']
-
-type Session = { userId: string; groupCode: string }
-
-export default function Onboarding({ onDone }: { onDone: (s: Session) => void }) {
+export default function Onboarding({ user, onDone }: { user: AuthUser; onDone: (groupCode: string) => Promise<void> }) {
   const urlCode = new URLSearchParams(location.search).get('g')?.toUpperCase() ?? ''
   const [step, setStep] = useState<'start' | 'create' | 'join' | 'profile'>(urlCode ? 'join' : 'start')
   const [groupName, setGroupName] = useState('')
   const [code, setCode] = useState(urlCode)
   const [group, setGroup] = useState<Group | null>(null)
-  const [members, setMembers] = useState<Profile[]>([])
   const [name, setName] = useState('')
   const [avatar, setAvatar] = useState(AVATARS[0])
+  const [days, setDays] = useState<number[]>([1, 3, 5])
   const [demo, setDemo] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -24,15 +21,11 @@ export default function Onboarding({ onDone }: { onDone: (s: Session) => void })
     setBusy(true)
     try {
       const g = await store.getGroup(c.trim().toUpperCase())
-      if (!g) {
-        setError('Grupo não encontrado. Confira o código.')
-        return
-      }
+      if (!g) return setError('Grupo não encontrado. Confira o código.')
       setGroup(g)
-      setMembers(await store.getProfiles(g.code))
       setStep('profile')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erro de conexão')
+      setError(authErrorMessage(e))
     } finally {
       setBusy(false)
     }
@@ -44,35 +37,37 @@ export default function Onboarding({ onDone }: { onDone: (s: Session) => void })
   }, [])
 
   async function createGroup() {
-    if (!groupName.trim()) return setError('Dê um nome para o grupo')
+    if (!groupName.trim()) return setError('Dê um nome para o grupo.')
     setBusy(true)
+    setError('')
     try {
-      const g = { code: newGroupCode(), name: groupName.trim() }
+      let c = newGroupCode()
+      while (await store.getGroup(c)) c = newGroupCode()
+      const g: Group = { code: c, name: groupName.trim(), createdBy: user.uid, createdAt: new Date().toISOString() }
       await store.createGroup(g)
       setGroup(g)
-      setMembers([])
       setStep('profile')
-      setError('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erro ao criar grupo')
+      setError(authErrorMessage(e))
     } finally {
       setBusy(false)
     }
   }
 
-  async function createProfile() {
+  async function finish() {
     if (!group) return
     if (!name.trim()) return setError('Como seus amigos te chamam?')
     setBusy(true)
+    setError('')
     try {
-      const p: Profile = { id: uid(), name: name.trim(), avatar, groupCode: group.code, createdAt: new Date().toISOString() }
-      await store.upsertProfile(p)
+      await store.saveMember(group.code, {
+        id: user.uid, name: name.trim(), avatar, trainingDays: [...days].sort(), joinedAt: new Date().toISOString(),
+      })
       if (demo) await seedDemo(group.code)
       history.replaceState(null, '', location.pathname)
-      onDone({ userId: p.id, groupCode: group.code })
+      await onDone(group.code)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Erro ao salvar perfil')
-    } finally {
+      setError(authErrorMessage(e))
       setBusy(false)
     }
   }
@@ -82,7 +77,7 @@ export default function Onboarding({ onDone }: { onDone: (s: Session) => void })
       <div className="hero">
         <div className="hero-logo">⚡</div>
         <h1>LevelUp</h1>
-        <p>Treine, ganhe XP, suba de nível e humilhe seus amigos no ranking.</p>
+        <p>{user.email}</p>
       </div>
 
       <div className="card">
@@ -90,13 +85,14 @@ export default function Onboarding({ onDone }: { onDone: (s: Session) => void })
           <>
             <button className="btn primary block" onClick={() => setStep('create')}>Criar um grupo</button>
             <button className="btn block" onClick={() => setStep('join')}>Entrar com código</button>
+            <button className="btn ghost block" onClick={() => store.signOut()}>Sair da conta</button>
           </>
         )}
 
         {step === 'create' && (
           <>
-            <label>Nome do grupo</label>
-            <input value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="Ex.: Os Marombas" autoFocus />
+            <label htmlFor="gname">Nome do grupo</label>
+            <input id="gname" value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="Ex.: Os Marombas" autoFocus />
             <button className="btn primary block" disabled={busy} onClick={createGroup}>Criar</button>
             <button className="btn ghost block" onClick={() => setStep('start')}>Voltar</button>
           </>
@@ -104,18 +100,9 @@ export default function Onboarding({ onDone }: { onDone: (s: Session) => void })
 
         {step === 'join' && (
           <>
-            <label>Código do grupo</label>
-            <input
-              value={code}
-              onChange={(e) => setCode(e.target.value.toUpperCase())}
-              placeholder="ABC123"
-              maxLength={6}
-              className="code-input"
-              autoFocus
-            />
-            <button className="btn primary block" disabled={busy || code.length < 6} onClick={() => joinGroup(code)}>
-              Entrar
-            </button>
+            <label htmlFor="gcode">Código do grupo</label>
+            <input id="gcode" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="ABC123" maxLength={6} className="code-input" autoFocus />
+            <button className="btn primary block" disabled={busy || code.length < 6} onClick={() => joinGroup(code)}>Entrar</button>
             <button className="btn ghost block" onClick={() => setStep('start')}>Voltar</button>
           </>
         )}
@@ -125,42 +112,49 @@ export default function Onboarding({ onDone }: { onDone: (s: Session) => void })
             <h2>{group.name}</h2>
             <p className="muted">Código: <b>{group.code}</b></p>
 
-            {members.length > 0 && (
-              <>
-                <label>Já tem perfil? Toque no seu</label>
-                <div className="member-list">
-                  {members.map((m) => (
-                    <button key={m.id} className="member" onClick={() => onDone({ userId: m.id, groupCode: group.code })}>
-                      <span className="avatar sm">{m.avatar}</span> {m.name}
-                    </button>
-                  ))}
-                </div>
-                <div className="divider">ou crie um novo</div>
-              </>
-            )}
+            <label htmlFor="pname">Seu nome no grupo</label>
+            <input id="pname" value={name} onChange={(e) => setName(e.target.value)} placeholder="Apelido" maxLength={20} />
 
-            <label>Seu nome</label>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Apelido" maxLength={20} />
             <label>Avatar</label>
             <div className="avatar-grid">
               {AVATARS.map((a) => (
-                <button key={a} className={`avatar-opt ${a === avatar ? 'sel' : ''}`} onClick={() => setAvatar(a)}>
-                  {a}
-                </button>
+                <button key={a} className={`avatar-opt ${a === avatar ? 'sel' : ''}`} onClick={() => setAvatar(a)}>{a}</button>
               ))}
             </div>
-            {store.mode === 'local' && members.length === 0 && (
+
+            <label>Dias de treino da sua ficha</label>
+            <DayPicker value={days} onChange={setDays} />
+            <small className="muted">Serve para as medalhas Semana Perfeita e Hora Extra. Dá para mudar depois.</small>
+
+            {store.mode === 'local' && (
               <label className="check">
                 <input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} />
                 Adicionar 3 amigos fictícios para testar
               </label>
             )}
-            <button className="btn primary block" disabled={busy} onClick={createProfile}>Bora treinar! 🚀</button>
+            <button className="btn primary block" disabled={busy} onClick={finish}>Bora treinar! 🚀</button>
           </>
         )}
 
         {error && <p className="error-text">{error}</p>}
       </div>
+    </div>
+  )
+}
+
+export function DayPicker({ value, onChange }: { value: number[]; onChange: (v: number[]) => void }) {
+  return (
+    <div className="day-picker">
+      {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+        <button
+          key={d}
+          type="button"
+          className={value.includes(d) ? 'sel' : ''}
+          onClick={() => onChange(value.includes(d) ? value.filter((x) => x !== d) : [...value, d])}
+        >
+          {WEEKDAYS[d]}
+        </button>
+      ))}
     </div>
   )
 }

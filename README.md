@@ -1,53 +1,47 @@
-# ⚡ LevelUp — competição de treinos entre amigos
+# ⚡ LevelUp: competição de treinos entre amigos
 
-App estilo GymRats, só que gamificado em **níveis**: cada treino vira XP, você sobe de nível,
-ganha títulos e medalhas e disputa o ranking com a galera.
+Cada treino vira XP. Você sobe de nível, ganha títulos e medalhas, vira "Rei" de exercícios e disputa o
+ranking com o grupo. Usa o mesmo login (Firebase) do app pessoal **Saúde & Treino**, que publica os treinos
+na Arena automaticamente.
 
-## O que conta pontos
+## Pontuação (XP)
 
 | Critério | XP |
 |---|---|
 | Treino registrado | +30 |
 | Tempo de treino | +1 por minuto (até 180 min) |
-| Calorias | +1 a cada 10 kcal |
-| Peso por exercício (volume = séries × reps × kg) | +1 a cada 250 kg (máx. 150) |
+| Calorias (do relógio ou estimadas pelo peso) | +1 a cada 10 kcal |
+| Carga (soma de reps × kg de cada série) | +1 a cada 250 kg (máx. 150) |
 | Repetições | +1 a cada 10 reps (máx. 100) |
-| **Streak** (dias seguidos sem faltar) | multiplicador +2% por dia, até +60% |
-| 3º treino ou mais no mesmo dia | vale 50% (anti-farm) |
+| **Sequência** (dias seguidos treinando; faltou, zera) | +2% por dia, até +60% |
+| 3º treino ou mais no mesmo dia | vale 50% |
 
-Regras ficam todas em [`src/game.ts`](src/game.ts) — é só mudar os números lá.
+- **Regras extras** (ex.: leitura): qualquer membro propõe; vale com aprovação de todos. Um "não" barra; quem não
+  vota em 3 dias conta como "sim". Valem a partir do dia da aprovação, têm teto diário de XP e não contam para a sequência.
+- **Rei do exercício**: maior carga estimada para 1 repetição (Epley: carga × (1 + reps/30)), entre quem tem
+  pelo menos 5 treinos com aquele exercício.
+- **Medalhas**: constância, sequência (Rato de Academia = 30 dias), ficha (Semana Perfeita, Hora Extra),
+  calorias, tempo, carga, volume, reps, horários, campeão da semana, coroas e as de zoeira
+  (Só Sabe Descansar, De Férias, Rei do Descanso).
 
-**Níveis:** XP para o nível N = `100 × (N−1)^1.6`. Títulos: Sedentário 🛋️ → Iniciante 🐣 → Frango 🐔 →
-Marombeiro 💪 → Monstro 🦍 → Titã 🗿 → Olimpiano ⚡ → Lenda 👑 (nível 50).
+Todas as regras ficam em [`src/game.ts`](src/game.ts).
 
-**31 medalhas** em bronze/prata/ouro/diamante: constância, streak (3 a 100 dias), calorias, tempo,
-carga (Clube dos 100 kg), volume total, repetições, madrugador, coruja, fim de semana,
-modalidades e **Rei da Semana** (terminar a semana em 1º no grupo).
+## Dados e segurança
 
-**Outras coisas:** ranking por XP/nível/calorias/tempo/peso/reps/treinos/streak (semana, mês, geral) com pódio;
-feed com reações 🔥💪👏😱; recordes pessoais por exercício (avisa "NOVO RECORDE" enquanto você digita);
-estimativa de calorias por modalidade; tela de comemoração com level up e medalhas novas; convite por link.
+- `usuarios/{uid}/…`: privado, só o dono (app Saúde & Treino e peso corporal do LevelUp).
+- `grupos/{código}/…`: a Arena. Só membros leem; cada um só cria, muda ou apaga o que é seu.
+- Regras em [`firestore.rules`](firestore.rules). Cole no console do Firebase (Firestore → Regras → Publicar).
 
-## Rodando localmente
+## Desenvolvimento
 
 ```bash
 npm install
-npm run dev
+npm run dev                    # usa o Firebase de verdade
+VITE_LOCAL=1 npm run dev       # modo local (localStorage), sem Firebase
+VITE_EMULATOR=1 npm run dev    # Firebase Emulator (auth 9099, firestore 8085)
 ```
 
-Sem configuração, o app roda em **modo local** (dados só no navegador) — dá para marcar
-"adicionar 3 amigos fictícios" ao criar o grupo e testar.
+## Publicar (Netlify)
 
-## Jogando com os amigos (Supabase, grátis)
-
-1. Crie um projeto em [supabase.com](https://supabase.com).
-2. No **SQL Editor**, cole e rode [`supabase/schema.sql`](supabase/schema.sql).
-3. Em *Project Settings → API*, copie a URL e a `anon public key`.
-4. Copie `.env.example` para `.env.local` e preencha.
-5. Publique (ex.: Vercel/Netlify, framework "Vite", build `npm run build`, pasta `dist`) com as mesmas
-   duas variáveis de ambiente.
-6. Crie o grupo e mande o link de convite (aba Perfil) para a galera. No celular, "Adicionar à tela inicial"
-   instala como app.
-
-> Não tem login com senha: quem tem o código do grupo entra e escolhe/cria o próprio perfil.
-> É pensado para um grupo de amigos; para algo público, troque por Supabase Auth.
+O `netlify.toml` já define build (`npm run build`) e pasta (`dist`). Depois de publicar, adicione o endereço do site
+em Firebase → Authentication → Configurações → Domínios autorizados.

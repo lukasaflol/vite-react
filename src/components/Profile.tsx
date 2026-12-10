@@ -1,33 +1,43 @@
 import { useState } from 'react'
-import { fmtMinutes, fmtNum, fmtVolume, LIMITS, TIERS, XP_RULES, xpForLevel } from '../game'
-import type { Group, Profile } from '../types'
+import { AVATARS, WEEKDAYS } from '../constants'
+import { fmtMinutes, fmtNum, fmtVolume, KING_RULES, LIMITS, TIERS, XP_RULES, xpForLevel } from '../game'
+import type { Account, Group, Member } from '../types'
 import type { Player } from '../useGroup'
 import { Stat, XPBar } from './Home'
-import { AVATARS } from './Onboarding'
+import { DayPicker } from './Onboarding'
 
-export default function ProfileView({ me, group, onSave, onLogout }: {
-  me: Player; group: Group | null; onSave: (p: Profile) => Promise<void>; onLogout: () => void
+export default function ProfileView({ me, group, email, account, onSave, onRules, onLogout }: {
+  me: Player; group: Group | null; email: string | null; account: Account
+  onSave: (m: Member, a: Account) => Promise<void>; onRules: () => void; onLogout: () => void
 }) {
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(me.profile.name)
   const [avatar, setAvatar] = useState(me.profile.avatar)
-  const [bw, setBw] = useState<number | ''>(me.profile.bodyWeight ?? '')
+  const [days, setDays] = useState<number[]>(me.profile.trainingDays ?? [])
+  const [bw, setBw] = useState<number | ''>(account.bodyWeight ?? '')
   const [copied, setCopied] = useState(false)
+  const [busy, setBusy] = useState(false)
   const s = me.stats
-  const inviteUrl = `${location.origin}${location.pathname}?g=${me.profile.groupCode}`
+  const inviteUrl = `${location.origin}${location.pathname}?g=${account.groupCode}`
+  const inviteText = `Bora competir no LevelUp! Entra no grupo "${group?.name}" com o código ${account.groupCode}`
 
-  async function share() {
-    const text = `Bora competir no LevelUp! Entra no grupo "${group?.name}" com o código ${me.profile.groupCode}`
-    if (navigator.share) {
-      try { await navigator.share({ title: 'LevelUp', text, url: inviteUrl }) } catch { /* cancelado */ }
-    } else {
-      await navigator.clipboard.writeText(`${text}\n${inviteUrl}`)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(`${inviteText}\n${inviteUrl}`)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
+    } catch {
+      /* sem clipboard: o link fica visível para copiar à mão */
     }
+  }
+  async function share() {
+    if (navigator.share) {
+      try { await navigator.share({ title: 'LevelUp', text: inviteText, url: inviteUrl }) } catch { /* cancelado */ }
+    } else copy()
   }
 
   const prs = Object.entries(s.prs).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])
+  const plan = me.profile.trainingDays ?? []
 
   return (
     <div className="stack">
@@ -37,28 +47,43 @@ export default function ProfileView({ me, group, onSave, onLogout }: {
           <div className="grow">
             <h2>{me.profile.name}</h2>
             <div style={{ color: me.tier.color }}>{me.tier.icon} {me.tier.title} · Nível {me.level.level}</div>
+            <small className="muted">{email}</small>
           </div>
           <button className="btn small" onClick={() => setEditing(!editing)}>{editing ? 'Fechar' : 'Editar'}</button>
         </div>
         <XPBar player={me} />
+        {me.kingdoms.length > 0 && (
+          <div className="crowns">{me.kingdoms.map((k) => <span key={k.exercise} className="crown-pill">👑 Rei do {k.exercise}</span>)}</div>
+        )}
 
         {editing && (
           <div className="edit-box">
-            <label>Nome</label>
-            <input value={name} maxLength={20} onChange={(e) => setName(e.target.value)} />
+            <label htmlFor="ename">Nome</label>
+            <input id="ename" value={name} maxLength={20} onChange={(e) => setName(e.target.value)} />
             <label>Avatar</label>
             <div className="avatar-grid">
               {AVATARS.map((a) => (
                 <button key={a} className={`avatar-opt ${a === avatar ? 'sel' : ''}`} onClick={() => setAvatar(a)}>{a}</button>
               ))}
             </div>
-            <label>Peso corporal (kg) <small className="muted">— usado para estimar calorias</small></label>
-            <input type="number" value={bw} onChange={(e) => setBw(e.target.value === '' ? '' : +e.target.value)} />
+            <label>Dias de treino da ficha</label>
+            <DayPicker value={days} onChange={setDays} />
+            <label htmlFor="ebw">Peso corporal (kg) <small className="muted">· privado, só para estimar calorias</small></label>
+            <input id="ebw" type="number" inputMode="decimal" value={bw} onChange={(e) => setBw(e.target.value === '' ? '' : +e.target.value)} />
             <button
               className="btn primary block"
+              disabled={busy}
               onClick={async () => {
-                await onSave({ ...me.profile, name: name.trim() || me.profile.name, avatar, bodyWeight: bw === '' ? undefined : bw })
-                setEditing(false)
+                setBusy(true)
+                try {
+                  await onSave(
+                    { ...me.profile, name: name.trim() || me.profile.name, avatar, trainingDays: [...days].sort() },
+                    { ...account, bodyWeight: bw === '' ? undefined : bw },
+                  )
+                  setEditing(false)
+                } finally {
+                  setBusy(false)
+                }
               }}
             >
               Salvar
@@ -67,11 +92,29 @@ export default function ProfileView({ me, group, onSave, onLogout }: {
         )}
       </section>
 
+      <section className="card">
+        <div className="row-between">
+          <h3>Minha ficha</h3>
+          <small className="muted">{plan.length ? `${plan.length} dias/semana` : 'sem dias marcados'}</small>
+        </div>
+        <div className="day-picker readonly">
+          {[1, 2, 3, 4, 5, 6, 0].map((d) => <span key={d} className={plan.includes(d) ? 'sel' : ''}>{WEEKDAYS[d]}</span>)}
+        </div>
+      </section>
+
       <section className="card invite">
         <h3>Convide a galera</h3>
-        <div className="invite-code">{me.profile.groupCode}</div>
-        <button className="btn primary block" onClick={share}>{copied ? 'Link copiado! ✅' : 'Compartilhar convite 📲'}</button>
+        <div className="invite-code">{account.groupCode}</div>
+        <p className="muted small break">{inviteUrl}</p>
+        <button className="btn primary block" onClick={share}>Compartilhar convite 📲</button>
+        <button className="btn block" onClick={copy}>{copied ? 'Copiado ✅' : 'Copiar link'}</button>
       </section>
+
+      <button className="card clickable rules-link" onClick={onRules}>
+        <span>📜</span>
+        <div className="grow"><b>Regras do grupo</b><small className="muted">Pontuação, regras extras e votações</small></div>
+        <span className="chev">›</span>
+      </button>
 
       <section className="grid-4">
         <Stat icon="🏋️" label="Treinos" value={fmtNum(s.workouts)} />
@@ -79,14 +122,14 @@ export default function ProfileView({ me, group, onSave, onLogout }: {
         <Stat icon="🔥" label="kcal total" value={fmtNum(s.calories)} />
         <Stat icon="⚖️" label="Volume" value={fmtVolume(s.volume)} />
         <Stat icon="🔁" label="Repetições" value={fmtNum(s.reps)} />
-        <Stat icon="📈" label="Melhor streak" value={`${s.bestStreak} d`} />
-        <Stat icon="🏋️‍♂️" label="Maior carga" value={`${fmtNum(s.heaviest)} kg`} />
+        <Stat icon="📈" label="Melhor sequência" value={`${s.bestStreak} d`} />
+        <Stat icon="✅" label="Semanas perfeitas" value={String(s.perfectWeeks)} />
         <Stat icon="🥇" label="Semanas em 1º" value={String(s.weeklyWins)} />
       </section>
 
       {prs.length > 0 && (
         <section className="card">
-          <h3>🎯 Recordes pessoais</h3>
+          <h3>🎯 Recordes pessoais (carga)</h3>
           <ul className="ex-list">
             {prs.map(([k, v]) => <li key={k}><span>{k}</span><b>{fmtNum(v)} kg</b></li>)}
           </ul>
@@ -94,28 +137,26 @@ export default function ProfileView({ me, group, onSave, onLogout }: {
       )}
 
       <details className="card rules">
-        <summary><h3>📜 Como funciona a pontuação</h3></summary>
+        <summary><h3>📖 Como funciona</h3></summary>
         <ul>
-          <li><b>+{XP_RULES.base} XP</b> por treino registrado</li>
-          <li><b>+{XP_RULES.perMinute} XP</b> por minuto de treino (até {LIMITS.durationXpCap} min)</li>
-          <li><b>+1 XP</b> a cada {XP_RULES.perCalories} kcal queimadas</li>
-          <li><b>+1 XP</b> a cada {XP_RULES.perVolume} kg de volume (séries × reps × peso), até {XP_RULES.volumeCap} XP</li>
-          <li><b>+1 XP</b> a cada {XP_RULES.perReps} repetições, até {XP_RULES.repsCap} XP</li>
-          <li><b>Bônus de streak:</b> +{XP_RULES.streakBonusPerDay * 100}% por dia seguido (máx. +{XP_RULES.streakBonusMax * XP_RULES.streakBonusPerDay * 100}%)</li>
+          <li><b>+{XP_RULES.base} XP</b> por treino, <b>+{XP_RULES.perMinute} XP</b> por minuto (até {LIMITS.durationXpCap} min)</li>
+          <li><b>+1 XP</b> a cada {XP_RULES.perCalories} kcal, a cada {XP_RULES.perVolume} kg levantados (até {XP_RULES.volumeCap}) e a cada {XP_RULES.perReps} reps (até {XP_RULES.repsCap})</li>
+          <li><b>Sequência:</b> dias seguidos treinando. Faltou, zera. Cada dia vale +{XP_RULES.streakBonusPerDay * 100}% de XP (até +{XP_RULES.streakBonusMax * XP_RULES.streakBonusPerDay * 100}%)</li>
           <li>A partir do 3º treino no mesmo dia, o XP vale {XP_RULES.extraWorkoutSameDay * 100}%</li>
-          <li>Treinos só podem ser registrados até 7 dias para trás</li>
+          <li>Treinos podem ser registrados até {LIMITS.backfillDays} dias para trás</li>
+          <li><b>Rei do exercício:</b> maior carga estimada para 1 repetição, entre quem tem {KING_RULES.minWorkouts}+ treinos com ele</li>
         </ul>
         <h4>Títulos</h4>
         <ul className="tiers">
           {TIERS.map((t) => (
             <li key={t.title} style={{ color: t.color }}>
-              {t.icon} <b>{t.title}</b> — nível {t.min}+ <small className="muted">({fmtNum(xpForLevel(t.min))} XP)</small>
+              {t.icon} <b>{t.title}</b>: nível {t.min}+ <small className="muted">({fmtNum(xpForLevel(t.min))} XP)</small>
             </li>
           ))}
         </ul>
       </details>
 
-      <button className="btn ghost block" onClick={onLogout}>Sair deste aparelho</button>
+      <button className="btn ghost block" onClick={onLogout}>Sair da conta</button>
     </div>
   )
 }

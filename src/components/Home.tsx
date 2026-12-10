@@ -1,7 +1,7 @@
-import { dayKey, fmtMinutes, fmtNum, fmtVolume, MEDALS, startOfWeek, TIER_COLORS, xpForLevel } from '../game'
+import type { Tab } from '../App'
+import { dayKey, fmtMinutes, fmtNum, fmtVolume, MEDALS, ruleState, startOfWeek, TIER_COLORS, xpForLevel } from '../game'
+import type { Member, RuleProposal } from '../types'
 import type { Player } from '../useGroup'
-
-type Tab = 'home' | 'feed' | 'ranking' | 'medals' | 'profile'
 
 export function LevelBadge({ player, size = 'md' }: { player: Player; size?: 'sm' | 'md' | 'lg' }) {
   return (
@@ -26,14 +26,23 @@ export function XPBar({ player }: { player: Player }) {
   )
 }
 
-export default function Home({ me, players, onLog, onGo }: { me: Player; players: Player[]; onLog: () => void; onGo: (t: Tab) => void }) {
+export default function Home({ me, players, rules, members, onLog, onGo, onRules }: {
+  me: Player; players: Player[]; rules: RuleProposal[]; members: Member[]
+  onLog: () => void; onGo: (t: Tab) => void; onRules: () => void
+}) {
+  const toVote = rules.filter((r) => {
+    const st = ruleState(r, members)
+    return st.status === 'pending' && st.missing.includes(me.profile.id)
+  })
   const s = me.stats
   const weekStart = startOfWeek()
   const days = Array.from({ length: 7 }, (_, i) => new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + i))
   const trainedDays = new Set(me.scored.map((w) => dayKey(w.performedAt)))
   const today = dayKey(new Date())
 
-  const weekXP = (p: Player) => p.scored.filter((w) => new Date(w.performedAt) >= weekStart).reduce((a, w) => a + w.xp.total, 0)
+  const weekXP = (p: Player) =>
+    p.scored.filter((w) => new Date(w.performedAt) >= weekStart).reduce((a, w) => a + w.xp.total, 0) +
+    p.activities.filter((x) => new Date(x.performedAt) >= weekStart).reduce((a, x) => a + x.xp, 0)
   const weekRank = [...players].sort((a, b) => weekXP(b) - weekXP(a))
   const myPos = weekRank.findIndex((p) => p.profile.id === me.profile.id) + 1
   const ahead = myPos > 1 ? weekRank[myPos - 2] : null
@@ -46,6 +55,17 @@ export default function Home({ me, players, onLog, onGo }: { me: Player; players
 
   return (
     <div className="stack">
+      {toVote.length > 0 && (
+        <button className="card vote-alert" onClick={onRules}>
+          <span>🗳️</span>
+          <div className="grow">
+            <b>{toVote.length === 1 ? 'Uma regra nova espera seu voto' : `${toVote.length} regras novas esperam seu voto`}</b>
+            <small className="muted">{toVote.map((r) => `${r.kind === 'remove' ? 'Remover ' : ''}${r.icon} ${r.name}`).join(' · ')}</small>
+          </div>
+          <span className="chev">›</span>
+        </button>
+      )}
+
       <section className="card hero-card" style={{ ['--tier' as string]: me.tier.color }}>
         <div className="hero-row">
           <div className="avatar lg">{me.profile.avatar}</div>

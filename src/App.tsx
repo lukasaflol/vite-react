@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { earnedMedals, type Medal } from './game'
-import { getSession, setSession, store } from './storage'
-import type { Workout } from './types'
+import { isKnownExercise } from './exercises'
+import { store, uid, type AuthUser } from './storage'
+import type { Account, Activity, Workout } from './types'
 import { buildPlayers, useGroup } from './useGroup'
+import AuthScreen from './components/AuthScreen'
 import Onboarding from './components/Onboarding'
 import Home from './components/Home'
 import Feed from './components/Feed'
@@ -10,9 +12,11 @@ import Ranking from './components/Ranking'
 import Medals from './components/Medals'
 import ProfileView from './components/Profile'
 import WorkoutForm from './components/WorkoutForm'
+import ActivityForm from './components/ActivityForm'
+import Rules from './components/Rules'
 import Celebration, { type CelebrationData } from './components/Celebration'
 
-type Tab = 'home' | 'feed' | 'ranking' | 'medals' | 'profile'
+export type Tab = 'home' | 'feed' | 'ranking' | 'medals' | 'profile'
 
 const TABS: { id: Tab; icon: string; label: string }[] = [
   { id: 'home', icon: '🏠', label: 'Início' },
@@ -23,35 +27,64 @@ const TABS: { id: Tab; icon: string; label: string }[] = [
 ]
 
 export default function App() {
-  const [session, setSess] = useState(getSession)
-  if (!session) {
+  const [user, setUser] = useState<AuthUser | null | undefined>(undefined)
+  const [account, setAccount] = useState<Account | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => store.onAuth(setUser), [])
+
+  useEffect(() => {
+    setAccount(null)
+    setError('')
+    if (!user) return
+    store.getAccount(user.uid).then(setAccount).catch((e) => setError(e instanceof Error ? e.message : String(e)))
+  }, [user])
+
+  if (user === undefined) return <div className="splash">Carregando… 💪</div>
+  if (!user) return <AuthScreen />
+  if (error) {
+    return (
+      <div className="splash">
+        <p>Não deu para carregar sua conta.</p>
+        <p className="muted">{error}</p>
+        <button className="btn" onClick={() => store.signOut()}>Sair</button>
+      </div>
+    )
+  }
+  if (!account) return <div className="splash">Carregando… 💪</div>
+  if (!account.groupCode) {
     return (
       <Onboarding
-        onDone={(s) => {
-          setSession(s)
-          setSess(s)
+        user={user}
+        onDone={async (groupCode) => {
+          const a = { ...account, groupCode }
+          await store.saveAccount(user.uid, a)
+          setAccount(a)
         }}
       />
     )
   }
   return (
     <Main
-      key={session.groupCode + session.userId}
-      userId={session.userId}
-      groupCode={session.groupCode}
-      onLogout={() => {
-        setSession(null)
-        setSess(null)
+      key={account.groupCode}
+      user={user}
+      account={account}
+      onAccount={async (a) => {
+        await store.saveAccount(user.uid, a)
+        setAccount(a)
       }}
     />
   )
 }
 
-function Main({ userId, groupCode, onLogout }: { userId: string; groupCode: string; onLogout: () => void }) {
-  const data = useGroup(groupCode)
+function Main({ user, account, onAccount }: { user: AuthUser; account: Account; onAccount: (a: Account) => Promise<void> }) {
+  const code = account.groupCode!
+  const data = useGroup(code)
   const [tab, setTab] = useState<Tab>('home')
-  const [logging, setLogging] = useState(false)
+  const [logging, setLogging] = useState<null | 'choose' | 'workout' | string>(null)
+  const [rulesOpen, setRulesOpen] = useState(false)
   const [celebration, setCelebration] = useState<CelebrationData | null>(null)
+  const userId = user.uid
 
   const me = data.players.find((p) => p.profile.id === userId)
 
@@ -59,38 +92,55 @@ function Main({ userId, groupCode, onLogout }: { userId: string; groupCode: stri
   if (!me) {
     return (
       <div className="splash">
-        <p>Perfil não encontrado neste grupo.</p>
+        <p>Você não faz parte do grupo {code}.</p>
         {data.error && <p className="muted">{data.error}</p>}
-        <button className="btn" onClick={onLogout}>Voltar</button>
+        <button className="btn" onClick={() => onAccount({ ...account, groupCode: undefined })}>Entrar em outro grupo</button>
+        <button className="btn ghost" onClick={() => store.signOut()}>Sair</button>
       </div>
     )
   }
 
-  async function saveWorkout(w: Workout) {
+  async function celebrate(save: () => Promise<void>, find: (p: NonNullable<typeof me>) => number) {
     const before = me!
-    await store.addWorkout(w)
+    await save()
     const res = await data.reload()
     if (!res) return
-    const after = buildPlayers(res.profiles, res.workouts).find((p) => p.profile.id === userId)
+    const after = buildPlayers(res).players.find((p) => p.profile.id === userId)
     if (!after) return
     const prev = new Set(before.medals.map((m) => m.id))
     const newMedals: Medal[] = earnedMedals(after.stats).filter((m) => !prev.has(m.id))
-    const scored = after.scored.find((s) => s.id === w.id)
     const prs = Object.entries(after.stats.prs)
-      .filter(([k, v]) => v > 0 && v > (before.stats.prs[k] ?? 0) && before.stats.prs[k] !== undefined)
+      .filter(([k, v]) => before.stats.prs[k] !== undefined && v > before.stats.prs[k])
       .map(([k, v]) => ({ name: k, weight: v }))
-    setLogging(false)
+    const oldKings = new Set(before.kingdoms.map((k) => k.exercise))
+    setLogging(null)
     setCelebration({
-      xp: scored?.xp,
+      xp: find(after),
       levelBefore: before.level.level,
       levelAfter: after.level.level,
       tierAfter: after.tier,
       tierChanged: after.tier.title !== before.tier.title,
       newMedals,
       prs,
+      newKingdoms: after.kingdoms.filter((k) => !oldKings.has(k.exercise)).map((k) => k.exercise),
       streak: after.stats.currentStreak,
     })
   }
+
+  const saveWorkout = (w: Workout) =>
+    celebrate(async () => {
+      const custom = data.customExercises.map((c) => c.name)
+      for (const e of w.exercises) {
+        if (!custom.includes(e.name) && !isKnownExercise(e.name, custom)) {
+          await store.addCustomExercise(code, { id: uid(), name: e.name, createdBy: userId })
+          custom.push(e.name)
+        }
+      }
+      await store.saveWorkout(code, w)
+    }, (p) => p.scored.find((s) => s.id === w.id)?.xp.total ?? 0)
+
+  const saveActivity = (a: Activity) =>
+    celebrate(() => store.saveActivity(code, a), (p) => p.activities.find((x) => x.id === a.id)?.xp ?? 0)
 
   return (
     <div className="app">
@@ -99,50 +149,66 @@ function Main({ userId, groupCode, onLogout }: { userId: string; groupCode: stri
           <span className="logo">⚡</span> LevelUp
         </div>
         <div className="group-pill" title="Código do grupo">
-          {data.group?.name ?? 'Grupo'} · <b>{groupCode}</b>
+          {data.group?.name ?? 'Grupo'} · <b>{code}</b>
         </div>
       </header>
 
       {store.mode === 'local' && (
-        <div className="banner">
-          Modo local: os dados ficam só neste aparelho. Configure o Supabase para jogar com os amigos.
-        </div>
+        <div className="banner">Pré-visualização: os dados ficam só neste navegador.</div>
       )}
       {data.error && <div className="banner error">{data.error}</div>}
 
       <main className="content">
-        {tab === 'home' && <Home me={me} players={data.players} onLog={() => setLogging(true)} onGo={setTab} />}
+        {tab === 'home' && (
+          <Home
+            me={me}
+            players={data.players}
+            rules={data.data.rules}
+            members={data.data.members}
+            onLog={() => setLogging(data.active.length ? 'choose' : 'workout')}
+            onGo={setTab}
+            onRules={() => setRulesOpen(true)}
+          />
+        )}
         {tab === 'feed' && (
           <Feed
             me={me}
             players={data.players}
             reactions={data.reactions}
-            onReact={async (workoutId, emoji) => {
-              await store.toggleReaction({ workoutId, userId, emoji }, groupCode)
+            onReact={async (workoutId, emoji, on) => {
+              await store.toggleReaction(code, { workoutId, userId, emoji }, on)
               data.reload()
             }}
             onDelete={async (id) => {
-              await store.deleteWorkout(id)
+              await store.deleteWorkout(code, id)
+              data.reload()
+            }}
+            onDeleteActivity={async (id) => {
+              await store.deleteActivity(code, id)
               data.reload()
             }}
           />
         )}
-        {tab === 'ranking' && <Ranking me={me} players={data.players} />}
-        {tab === 'medals' && <Medals me={me} players={data.players} />}
+        {tab === 'ranking' && <Ranking me={me} players={data.players} active={data.active} />}
+        {tab === 'medals' && <Medals me={me} players={data.players} kingdoms={data.kingdoms} />}
         {tab === 'profile' && (
           <ProfileView
             me={me}
             group={data.group}
-            onSave={async (p) => {
-              await store.upsertProfile(p)
+            email={user.email}
+            account={account}
+            onSave={async (m, a) => {
+              await store.saveMember(code, m)
+              await onAccount(a)
               data.reload()
             }}
-            onLogout={onLogout}
+            onRules={() => setRulesOpen(true)}
+            onLogout={() => store.signOut()}
           />
         )}
       </main>
 
-      <button className="fab" onClick={() => setLogging(true)} aria-label="Registrar treino">
+      <button className="fab" onClick={() => setLogging(data.active.length ? 'choose' : 'workout')} aria-label="Registrar">
         ＋
       </button>
 
@@ -155,11 +221,56 @@ function Main({ userId, groupCode, onLogout }: { userId: string; groupCode: stri
         ))}
       </nav>
 
-      {logging && (
+      {logging === 'choose' && (
+        <div className="modal-bg" onClick={() => setLogging(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>Registrar</h2>
+              <button className="icon-btn" onClick={() => setLogging(null)}>✕</button>
+            </div>
+            <div className="choose-list">
+              <button className="choose" onClick={() => setLogging('workout')}>
+                <span>🏋️</span><div><b>Treino</b><small>Musculação, corrida, bike…</small></div>
+              </button>
+              {data.active.filter((a) => !a.until).map((a) => (
+                <button key={a.rule.id} className="choose" onClick={() => setLogging(a.rule.id)}>
+                  <span>{a.rule.icon}</span>
+                  <div><b>{a.rule.name}</b><small>1 XP a cada {a.rule.unitsPerXp} {a.rule.unit} · até {a.rule.dailyCap} XP/dia</small></div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {logging === 'workout' && (
         <WorkoutForm
           me={me}
-          onCancel={() => setLogging(false)}
+          bodyWeight={account.bodyWeight}
+          customExercises={data.customExercises.map((c) => c.name)}
+          onCancel={() => setLogging(null)}
           onSave={saveWorkout}
+        />
+      )}
+      {logging && logging !== 'choose' && logging !== 'workout' && (() => {
+        const ar = data.active.find((a) => a.rule.id === logging)
+        return ar ? (
+          <ActivityForm me={me} rule={ar.rule} onCancel={() => setLogging(null)} onSave={saveActivity} />
+        ) : null
+      })()}
+      {rulesOpen && (
+        <Rules
+          me={me}
+          members={data.data.members}
+          rules={data.data.rules}
+          onClose={() => setRulesOpen(false)}
+          onPropose={async (r) => {
+            await store.saveRule(code, r)
+            await data.reload()
+          }}
+          onVote={async (ruleId, yes) => {
+            await store.vote(code, ruleId, userId, yes)
+            await data.reload()
+          }}
         />
       )}
       {celebration && <Celebration data={celebration} onClose={() => setCelebration(null)} />}

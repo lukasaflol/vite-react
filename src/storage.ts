@@ -1,211 +1,348 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import type { Group, Profile, Reaction, Workout } from './types'
+import { initializeApp } from 'firebase/app'
+import {
+  connectAuthEmulator, createUserWithEmailAndPassword, getAuth, onAuthStateChanged, sendPasswordResetEmail,
+  signInWithEmailAndPassword, signOut as fbSignOut,
+} from 'firebase/auth'
+import {
+  collection, connectFirestoreEmulator, deleteDoc, doc, getDoc, getDocs, getFirestore, setDoc, updateDoc,
+} from 'firebase/firestore/lite'
+import { FIREBASE_CONFIG } from './firebaseConfig'
+import type {
+  Account, Activity, CustomExercise, Group, Member, Reaction, RuleProposal, Workout,
+} from './types'
 
 /* ============================================================
  * Camada de dados.
- * - Com VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY definidos, usa o
- *   Supabase e todos os amigos do grupo compartilham os dados.
- * - Sem isso, roda em "modo local" (localStorage) — bom para testar.
+ * - Padrão: Firebase (login por e-mail/senha + Firestore).
+ *   Privado:  usuarios/{uid}/levelup/conta
+ *   Arena:    grupos/{código}/{membros|treinos|reacoes|regras|atividades|exercicios}
+ * - VITE_LOCAL=1: modo local (localStorage), usado na pré-visualização.
  * ============================================================ */
 
+export interface AuthUser {
+  uid: string
+  email: string | null
+}
+
 export interface Store {
-  mode: 'supabase' | 'local'
+  mode: 'firebase' | 'local'
+  onAuth(cb: (u: AuthUser | null) => void): () => void
+  signIn(email: string, password: string): Promise<void>
+  signUp(email: string, password: string): Promise<void>
+  signOut(): Promise<void>
+  resetPassword(email: string): Promise<void>
+
+  getAccount(uid: string): Promise<Account>
+  saveAccount(uid: string, a: Account): Promise<void>
+
   getGroup(code: string): Promise<Group | null>
   createGroup(g: Group): Promise<void>
-  getProfiles(groupCode: string): Promise<Profile[]>
-  upsertProfile(p: Profile): Promise<void>
-  getWorkouts(groupCode: string): Promise<Workout[]>
-  addWorkout(w: Workout): Promise<void>
-  deleteWorkout(id: string): Promise<void>
-  getReactions(groupCode: string): Promise<Reaction[]>
-  toggleReaction(r: Reaction, groupCode: string): Promise<void>
+  getMembers(code: string): Promise<Member[]>
+  saveMember(code: string, m: Member): Promise<void>
+
+  getWorkouts(code: string): Promise<Workout[]>
+  saveWorkout(code: string, w: Workout): Promise<void>
+  deleteWorkout(code: string, id: string): Promise<void>
+
+  getReactions(code: string): Promise<Reaction[]>
+  toggleReaction(code: string, r: Reaction, on: boolean): Promise<void>
+
+  getRules(code: string): Promise<RuleProposal[]>
+  saveRule(code: string, r: RuleProposal): Promise<void>
+  vote(code: string, ruleId: string, uid: string, yes: boolean): Promise<void>
+
+  getActivities(code: string): Promise<Activity[]>
+  saveActivity(code: string, a: Activity): Promise<void>
+  deleteActivity(code: string, id: string): Promise<void>
+
+  getCustomExercises(code: string): Promise<CustomExercise[]>
+  addCustomExercise(code: string, e: CustomExercise): Promise<void>
 }
 
 export const uid = () =>
   crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 
-/* ---------------- Local ---------------- */
+const reactionId = (r: Reaction) => `${r.workoutId}_${r.userId}_${[...r.emoji].map((c) => c.codePointAt(0)!.toString(16)).join('-')}`
 
-type DB = { groups: Group[]; profiles: Profile[]; workouts: Workout[]; reactions: (Reaction & { groupCode: string })[] }
-const KEY = 'levelup-db'
+/** Firestore não aceita `undefined` */
+function clean<T extends object>(o: T): T {
+  return JSON.parse(JSON.stringify(o))
+}
 
-function load(): DB {
+/* ---------------- Firebase ---------------- */
+
+function firebaseStore(): Store {
+  const app = initializeApp(FIREBASE_CONFIG)
+  const auth = getAuth(app)
+  const db = getFirestore(app)
+  if (import.meta.env.VITE_EMULATOR === '1') {
+    // Testes locais com o Firebase Emulator
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
+    connectFirestoreEmulator(db, '127.0.0.1', 8085)
+  }
+  const g = (code: string, ...path: string[]) => collection(db, 'grupos', code, ...path)
+  const list = async <T>(code: string, sub: string) =>
+    (await getDocs(g(code, sub))).docs.map((d) => d.data() as T)
+
+  return {
+    mode: 'firebase',
+    onAuth(cb) {
+      return onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, email: u.email } : null))
+    },
+    async signIn(email, password) {
+      await signInWithEmailAndPassword(auth, email, password)
+    },
+    async signUp(email, password) {
+      await createUserWithEmailAndPassword(auth, email, password)
+    },
+    async signOut() {
+      await fbSignOut(auth)
+    },
+    async resetPassword(email) {
+      await sendPasswordResetEmail(auth, email)
+    },
+
+    async getAccount(u) {
+      const s = await getDoc(doc(db, 'usuarios', u, 'levelup', 'conta'))
+      return (s.exists() ? s.data() : {}) as Account
+    },
+    async saveAccount(u, a) {
+      await setDoc(doc(db, 'usuarios', u, 'levelup', 'conta'), clean(a), { merge: true })
+    },
+
+    async getGroup(code) {
+      const s = await getDoc(doc(db, 'grupos', code))
+      return s.exists() ? (s.data() as Group) : null
+    },
+    async createGroup(gr) {
+      await setDoc(doc(db, 'grupos', gr.code), clean(gr))
+    },
+    getMembers: (code) => list<Member>(code, 'membros'),
+    async saveMember(code, m) {
+      await setDoc(doc(g(code, 'membros'), m.id), clean(m))
+    },
+
+    getWorkouts: (code) => list<Workout>(code, 'treinos'),
+    async saveWorkout(code, w) {
+      await setDoc(doc(g(code, 'treinos'), w.id), clean(w))
+    },
+    async deleteWorkout(code, id) {
+      await deleteDoc(doc(g(code, 'treinos'), id))
+    },
+
+    getReactions: (code) => list<Reaction>(code, 'reacoes'),
+    async toggleReaction(code, r, on) {
+      const ref = doc(g(code, 'reacoes'), reactionId(r))
+      if (on) await setDoc(ref, clean(r))
+      else await deleteDoc(ref)
+    },
+
+    getRules: (code) => list<RuleProposal>(code, 'regras'),
+    async saveRule(code, r) {
+      await setDoc(doc(g(code, 'regras'), r.id), clean(r))
+    },
+    async vote(code, ruleId, u, yes) {
+      await updateDoc(doc(g(code, 'regras'), ruleId), { [`votes.${u}`]: { yes, at: new Date().toISOString() } })
+    },
+
+    getActivities: (code) => list<Activity>(code, 'atividades'),
+    async saveActivity(code, a) {
+      await setDoc(doc(g(code, 'atividades'), a.id), clean(a))
+    },
+    async deleteActivity(code, id) {
+      await deleteDoc(doc(g(code, 'atividades'), id))
+    },
+
+    getCustomExercises: (code) => list<CustomExercise>(code, 'exercicios'),
+    async addCustomExercise(code, e) {
+      await setDoc(doc(g(code, 'exercicios'), e.id), clean(e))
+    },
+  }
+}
+
+/* ---------------- Local (pré-visualização) ---------------- */
+
+type LocalDB = {
+  users: { uid: string; email: string; password: string }[]
+  accounts: Record<string, Account>
+  groups: Record<string, {
+    group: Group
+    members: Record<string, Member>
+    workouts: Record<string, Workout>
+    reactions: Record<string, Reaction>
+    rules: Record<string, RuleProposal>
+    activities: Record<string, Activity>
+    exercises: Record<string, CustomExercise>
+  }>
+}
+const KEY = 'levelup-local-v2'
+const SESSION = 'levelup-local-session'
+
+function load(): LocalDB {
   try {
     const raw = localStorage.getItem(KEY)
     if (raw) return JSON.parse(raw)
-  } catch { /* ignore */ }
-  return { groups: [], profiles: [], workouts: [], reactions: [] }
+  } catch { /* sem storage */ }
+  return { users: [], accounts: {}, groups: {} }
 }
-function save(db: DB) {
-  localStorage.setItem(KEY, JSON.stringify(db))
-}
-
-const localStore: Store = {
-  mode: 'local',
-  async getGroup(code) {
-    return load().groups.find((g) => g.code === code) ?? null
-  },
-  async createGroup(g) {
-    const db = load()
-    db.groups.push(g)
-    save(db)
-  },
-  async getProfiles(code) {
-    return load().profiles.filter((p) => p.groupCode === code)
-  },
-  async upsertProfile(p) {
-    const db = load()
-    db.profiles = [...db.profiles.filter((x) => x.id !== p.id), p]
-    save(db)
-  },
-  async getWorkouts(code) {
-    return load().workouts.filter((w) => w.groupCode === code)
-  },
-  async addWorkout(w) {
-    const db = load()
-    db.workouts.push(w)
-    save(db)
-  },
-  async deleteWorkout(id) {
-    const db = load()
-    db.workouts = db.workouts.filter((w) => w.id !== id)
-    db.reactions = db.reactions.filter((r) => r.workoutId !== id)
-    save(db)
-  },
-  async getReactions(code) {
-    return load().reactions.filter((r) => r.groupCode === code)
-  },
-  async toggleReaction(r, groupCode) {
-    const db = load()
-    const same = (x: Reaction) => x.workoutId === r.workoutId && x.userId === r.userId && x.emoji === r.emoji
-    if (db.reactions.some(same)) db.reactions = db.reactions.filter((x) => !same(x))
-    else db.reactions.push({ ...r, groupCode })
-    save(db)
-  },
+function save(db: LocalDB) {
+  try { localStorage.setItem(KEY, JSON.stringify(db)) } catch { /* sem storage */ }
 }
 
-/* ---------------- Supabase ---------------- */
-
-function supaStore(sb: SupabaseClient): Store {
-  const ok = <T>(res: { data: T; error: unknown }) => {
-    if (res.error) throw res.error
-    return res.data
+function localStore(): Store {
+  const listeners = new Set<(u: AuthUser | null) => void>()
+  const current = (): AuthUser | null => {
+    try {
+      const id = localStorage.getItem(SESSION)
+      const u = id && load().users.find((x) => x.uid === id)
+      return u ? { uid: u.uid, email: u.email } : null
+    } catch { return null }
   }
-  /* eslint-disable @typescript-eslint/no-explicit-any */
-  const toProfile = (r: any): Profile => ({
-    id: r.id, name: r.name, avatar: r.avatar, groupCode: r.group_code,
-    bodyWeight: r.body_weight ?? undefined, createdAt: r.created_at,
-  })
-  const toWorkout = (r: any): Workout => ({
-    id: r.id, userId: r.user_id, groupCode: r.group_code, performedAt: r.performed_at,
-    type: r.type, durationMin: r.duration_min, calories: r.calories,
-    exercises: r.exercises ?? [], notes: r.notes ?? undefined, createdAt: r.created_at,
-  })
-  /* eslint-enable @typescript-eslint/no-explicit-any */
+  const emit = () => listeners.forEach((cb) => cb(current()))
+  const setSession = (id: string | null) => {
+    try { if (id) localStorage.setItem(SESSION, id); else localStorage.removeItem(SESSION) } catch { /* */ }
+    emit()
+  }
+  const grp = (db: LocalDB, code: string) => {
+    const x = db.groups[code]
+    if (!x) throw new Error('Grupo não encontrado')
+    return x
+  }
+  const mut = (fn: (db: LocalDB) => void) => {
+    const db = load()
+    fn(db)
+    save(db)
+  }
+  const err = (code: string) => Object.assign(new Error(code), { code })
+
   return {
-    mode: 'supabase',
+    mode: 'local',
+    onAuth(cb) {
+      listeners.add(cb)
+      setTimeout(() => cb(current()))
+      return () => listeners.delete(cb)
+    },
+    async signIn(email, password) {
+      const u = load().users.find((x) => x.email === email.toLowerCase())
+      if (!u || u.password !== password) throw err('auth/invalid-credential')
+      setSession(u.uid)
+    },
+    async signUp(email, password) {
+      if (password.length < 6) throw err('auth/weak-password')
+      const db = load()
+      if (db.users.some((x) => x.email === email.toLowerCase())) throw err('auth/email-already-in-use')
+      const u = { uid: uid(), email: email.toLowerCase(), password }
+      db.users.push(u)
+      save(db)
+      setSession(u.uid)
+    },
+    async signOut() {
+      setSession(null)
+    },
+    async resetPassword() {
+      /* modo local: nada a enviar */
+    },
+
+    async getAccount(u) {
+      return load().accounts[u] ?? {}
+    },
+    async saveAccount(u, a) {
+      mut((db) => { db.accounts[u] = { ...db.accounts[u], ...clean(a) } })
+    },
     async getGroup(code) {
-      const data = ok(await sb.from('groups').select('*').eq('code', code).maybeSingle())
-      return data ? { code: data.code, name: data.name } : null
+      return load().groups[code]?.group ?? null
     },
-    async createGroup(g) {
-      ok(await sb.from('groups').insert({ code: g.code, name: g.name }))
+    async createGroup(gr) {
+      mut((db) => {
+        db.groups[gr.code] = { group: gr, members: {}, workouts: {}, reactions: {}, rules: {}, activities: {}, exercises: {} }
+      })
     },
-    async getProfiles(code) {
-      return (ok(await sb.from('profiles').select('*').eq('group_code', code)) ?? []).map(toProfile)
+    async getMembers(code) { return Object.values(grp(load(), code).members) },
+    async saveMember(code, m) { mut((db) => { grp(db, code).members[m.id] = m }) },
+    async getWorkouts(code) { return Object.values(grp(load(), code).workouts) },
+    async saveWorkout(code, w) { mut((db) => { grp(db, code).workouts[w.id] = clean(w) }) },
+    async deleteWorkout(code, id) { mut((db) => { delete grp(db, code).workouts[id] }) },
+    async getReactions(code) { return Object.values(grp(load(), code).reactions) },
+    async toggleReaction(code, r, on) {
+      mut((db) => {
+        const x = grp(db, code)
+        if (on) x.reactions[reactionId(r)] = r
+        else delete x.reactions[reactionId(r)]
+      })
     },
-    async upsertProfile(p) {
-      ok(await sb.from('profiles').upsert({
-        id: p.id, name: p.name, avatar: p.avatar, group_code: p.groupCode,
-        body_weight: p.bodyWeight ?? null, created_at: p.createdAt,
-      }))
+    async getRules(code) { return Object.values(grp(load(), code).rules) },
+    async saveRule(code, r) { mut((db) => { grp(db, code).rules[r.id] = clean(r) }) },
+    async vote(code, ruleId, u, yes) {
+      mut((db) => {
+        const r = grp(db, code).rules[ruleId]
+        r.votes = { ...r.votes, [u]: { yes, at: new Date().toISOString() } }
+      })
     },
-    async getWorkouts(code) {
-      return (ok(await sb.from('workouts').select('*').eq('group_code', code).order('performed_at')) ?? []).map(toWorkout)
-    },
-    async addWorkout(w) {
-      ok(await sb.from('workouts').insert({
-        id: w.id, user_id: w.userId, group_code: w.groupCode, performed_at: w.performedAt,
-        type: w.type, duration_min: w.durationMin, calories: w.calories,
-        exercises: w.exercises, notes: w.notes ?? null, created_at: w.createdAt,
-      }))
-    },
-    async deleteWorkout(id) {
-      ok(await sb.from('workouts').delete().eq('id', id))
-    },
-    async getReactions(code) {
-      const rows = ok(await sb.from('reactions').select('*').eq('group_code', code)) ?? []
-      return rows.map((r: { workout_id: string; user_id: string; emoji: string }) => ({
-        workoutId: r.workout_id, userId: r.user_id, emoji: r.emoji,
-      }))
-    },
-    async toggleReaction(r, groupCode) {
-      const existing = ok(await sb.from('reactions').select('workout_id')
-        .eq('workout_id', r.workoutId).eq('user_id', r.userId).eq('emoji', r.emoji))
-      if (existing && existing.length) {
-        ok(await sb.from('reactions').delete()
-          .eq('workout_id', r.workoutId).eq('user_id', r.userId).eq('emoji', r.emoji))
-      } else {
-        ok(await sb.from('reactions').insert({ workout_id: r.workoutId, user_id: r.userId, emoji: r.emoji, group_code: groupCode }))
-      }
-    },
+    async getActivities(code) { return Object.values(grp(load(), code).activities) },
+    async saveActivity(code, a) { mut((db) => { grp(db, code).activities[a.id] = clean(a) }) },
+    async deleteActivity(code, id) { mut((db) => { delete grp(db, code).activities[id] }) },
+    async getCustomExercises(code) { return Object.values(grp(load(), code).exercises) },
+    async addCustomExercise(code, e) { mut((db) => { grp(db, code).exercises[e.id] = e }) },
   }
 }
 
-const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
-const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
+export const store: Store = import.meta.env.VITE_LOCAL === '1' ? localStore() : firebaseStore()
 
-export const store: Store = url && key ? supaStore(createClient(url, key)) : localStore
-
-/* ---------------- Sessão (quem sou eu neste aparelho) ---------------- */
-
-const SESSION = 'levelup-session'
-export function getSession(): { userId: string; groupCode: string } | null {
-  try {
-    return JSON.parse(localStorage.getItem(SESSION) || 'null')
-  } catch {
-    return null
-  }
-}
-export function setSession(s: { userId: string; groupCode: string } | null) {
-  if (s) localStorage.setItem(SESSION, JSON.stringify(s))
-  else localStorage.removeItem(SESSION)
-}
+/* ---------------- Utilidades ---------------- */
 
 export function newGroupCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   return Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
 }
 
-/* ---------------- Demo (modo local) ---------------- */
+export function authErrorMessage(e: unknown) {
+  const code = (e as { code?: string })?.code ?? ''
+  const map: Record<string, string> = {
+    'auth/invalid-email': 'E-mail inválido.',
+    'auth/user-not-found': 'Não existe conta com esse e-mail. Toque em "Criar conta".',
+    'auth/wrong-password': 'Senha incorreta.',
+    'auth/invalid-credential': 'E-mail ou senha incorretos.',
+    'auth/email-already-in-use': 'Esse e-mail já tem conta. Toque em "Entrar".',
+    'auth/weak-password': 'A senha precisa ter pelo menos 6 caracteres.',
+    'auth/too-many-requests': 'Muitas tentativas. Espere alguns minutos e tente de novo.',
+    'auth/network-request-failed': 'Sem conexão com a internet.',
+    'permission-denied': 'Sem permissão para isso.',
+  }
+  return map[code] ?? (e instanceof Error ? e.message : 'Algo deu errado.')
+}
 
-export async function seedDemo(groupCode: string) {
+/* ---------------- Demo (só no modo local) ---------------- */
+
+export async function seedDemo(code: string) {
   const friends = [
-    { name: 'Rafa', avatar: '🦁', freq: 0.8, kind: 'musculacao' },
-    { name: 'Bia', avatar: '🐺', freq: 0.65, kind: 'corrida' },
-    { name: 'Dudu', avatar: '🐻', freq: 0.45, kind: 'cross' },
+    { name: 'Rafa', avatar: '🦁', freq: 0.8, kind: 'musculacao', days: [1, 2, 3, 4, 5] },
+    { name: 'Bia', avatar: '🐺', freq: 0.65, kind: 'corrida', days: [1, 3, 5, 6] },
+    { name: 'Dudu', avatar: '🐻', freq: 0.35, kind: 'cross', days: [2, 4] },
   ]
   const now = new Date()
+  const joined = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 45).toISOString()
   for (const f of friends) {
-    const p: Profile = { id: uid(), name: f.name, avatar: f.avatar, groupCode, createdAt: now.toISOString() }
-    await store.upsertProfile(p)
-    for (let d = 40; d >= 0; d--) {
+    const id = uid()
+    await store.saveMember(code, { id, name: f.name, avatar: f.avatar, trainingDays: f.days, joinedAt: joined })
+    for (let d = 44; d >= 0; d--) {
       if (Math.random() > f.freq) continue
-      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - d, 6 + Math.floor(Math.random() * 16), 0)
+      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - d, 6 + Math.floor(Math.random() * 15), 0)
       if (date > now) continue
-      const strength = f.kind === 'musculacao' || Math.random() < 0.3
+      const strength = f.kind === 'musculacao' || Math.random() < 0.4
       const dur = 40 + Math.floor(Math.random() * 50)
-      await store.addWorkout({
-        id: uid(), userId: p.id, groupCode, performedAt: date.toISOString(),
+      const kg = (base: number, spread: number) => base + Math.round((Math.random() * spread) / 2.5) * 2.5
+      await store.saveWorkout(code, {
+        id: uid(), userId: id, performedAt: date.toISOString(),
         type: strength ? 'musculacao' : f.kind, durationMin: dur,
         calories: Math.round(dur * (strength ? 6 : 10)),
         exercises: strength
           ? [
-              { name: 'Supino reto', sets: 4, reps: 10, weight: 50 + Math.floor(Math.random() * 40) },
-              { name: 'Agachamento livre', sets: 4, reps: 8, weight: 60 + Math.floor(Math.random() * 60) },
-              { name: 'Remada curvada', sets: 3, reps: 12, weight: 40 + Math.floor(Math.random() * 20) },
+              { name: 'Supino reto', sets: [12, 10, 8].map((r, i) => ({ reps: r, weight: kg(50 + i * 5, 30) })) },
+              { name: 'Leg press', sets: [12, 10, 8].map((r, i) => ({ reps: r, weight: kg(140 + i * 20, 80) })) },
+              { name: 'Remada curvada', sets: [10, 10, 10].map((r) => ({ reps: r, weight: kg(40, 20) })) },
             ]
           : [],
+        origin: 'levelup',
         createdAt: date.toISOString(),
       })
     }
