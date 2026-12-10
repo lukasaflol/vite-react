@@ -14,6 +14,7 @@ import ProfileView from './components/Profile'
 import WorkoutForm from './components/WorkoutForm'
 import ActivityForm from './components/ActivityForm'
 import Rules from './components/Rules'
+import Trophies from './components/Trophies'
 import Celebration, { type CelebrationData } from './components/Celebration'
 
 export type Tab = 'home' | 'feed' | 'ranking' | 'medals' | 'profile'
@@ -113,6 +114,7 @@ function Main({ user, account, onAccount }: { user: AuthUser; account: Account; 
       .filter(([k, v]) => before.stats.prs[k] !== undefined && v > before.stats.prs[k])
       .map(([k, v]) => ({ name: k, weight: v }))
     const oldKings = new Set(before.kingdoms.map((k) => k.exercise))
+    const oldTrophies = new Set(before.trophies.map((t) => t.id))
     setLogging(null)
     setCelebration({
       xp: find(after),
@@ -123,6 +125,7 @@ function Main({ user, account, onAccount }: { user: AuthUser; account: Account; 
       newMedals,
       prs,
       newKingdoms: after.kingdoms.filter((k) => !oldKings.has(k.exercise)).map((k) => k.exercise),
+      newTrophies: after.trophies.filter((t) => !oldTrophies.has(t.id)).map((t) => `${t.icon} ${t.name}`),
       streak: after.stats.currentStreak,
     })
   }
@@ -190,7 +193,36 @@ function Main({ user, account, onAccount }: { user: AuthUser; account: Account; 
           />
         )}
         {tab === 'ranking' && <Ranking me={me} players={data.players} active={data.active} />}
-        {tab === 'medals' && <Medals me={me} players={data.players} kingdoms={data.kingdoms} />}
+        {tab === 'medals' && (
+          <div className="stack">
+            <Trophies
+              me={me}
+              players={data.players}
+              trophies={data.trophies}
+              members={data.data.members}
+              rules={data.data.rules}
+              customExercises={data.customExercises.map((c) => c.name)}
+              onCreate={async (t) => {
+                await store.saveTrophy(code, t)
+                await data.reload()
+              }}
+              onDelete={async (id) => {
+                await store.deleteTrophy(code, id)
+                await data.reload()
+              }}
+              onProposeRemoval={async (t) => {
+                const now = new Date().toISOString()
+                await store.saveRule(code, {
+                  id: uid(), kind: 'remove-trophy', targetId: t.id, name: t.name, icon: t.icon, unit: '-',
+                  unitsPerXp: 1, dailyCap: 1, proposedBy: userId, createdAt: now, votes: { [userId]: { yes: true, at: now } },
+                })
+                await data.reload()
+                setRulesOpen(true)
+              }}
+            />
+            <Medals me={me} players={data.players} kingdoms={data.kingdoms} />
+          </div>
+        )}
         {tab === 'profile' && (
           <ProfileView
             me={me}

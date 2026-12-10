@@ -59,8 +59,8 @@ export default function Home({ me, players, rules, members, onLog, onGo, onRules
         <button className="card vote-alert" onClick={onRules}>
           <span>🗳️</span>
           <div className="grow">
-            <b>{toVote.length === 1 ? 'Uma regra nova espera seu voto' : `${toVote.length} regras novas esperam seu voto`}</b>
-            <small className="muted">{toVote.map((r) => `${r.kind === 'remove' ? 'Remover ' : ''}${r.icon} ${r.name}`).join(' · ')}</small>
+            <b>{toVote.length === 1 ? 'Uma votação espera seu voto' : `${toVote.length} votações esperam seu voto`}</b>
+            <small className="muted">{toVote.map((r) => `${r.kind === 'add' ? '' : 'Remover '}${r.icon} ${r.name}`).join(' · ')}</small>
           </div>
           <span className="chev">›</span>
         </button>

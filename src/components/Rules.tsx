@@ -132,7 +132,7 @@ export default function Rules({ me, members, rules, onClose, onPropose, onVote }
               <div className={`rule-card vote ${st.status}`} key={r.id}>
                 <span className="rule-icon">{r.icon}</span>
                 <div className="grow">
-                  <b>{r.kind === 'remove' ? `Remover: ${r.name}` : r.name}</b>
+                  <b>{r.kind === 'remove' ? `Remover regra: ${r.name}` : r.kind === 'remove-trophy' ? `Remover troféu: ${r.name}` : r.name}</b>
                   {r.kind === 'add' && <small className="muted">1 XP a cada {fmtNum(r.unitsPerXp)} {r.unit} · até {r.dailyCap} XP/dia</small>}
                   <small className="muted">
                     Proposta de {byId.get(r.proposedBy)?.name ?? '—'} · {fmtDate(r.createdAt)}

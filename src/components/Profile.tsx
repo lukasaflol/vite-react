@@ -52,8 +52,11 @@ export default function ProfileView({ me, group, email, account, onSave, onRules
           <button className="btn small" onClick={() => setEditing(!editing)}>{editing ? 'Fechar' : 'Editar'}</button>
         </div>
         <XPBar player={me} />
-        {me.kingdoms.length > 0 && (
-          <div className="crowns">{me.kingdoms.map((k) => <span key={k.exercise} className="crown-pill">👑 Rei do {k.exercise}</span>)}</div>
+        {(me.kingdoms.length > 0 || me.trophies.length > 0) && (
+          <div className="crowns">
+            {me.kingdoms.map((k) => <span key={k.exercise} className="crown-pill">👑 Rei do {k.exercise}</span>)}
+            {me.trophies.map((t) => <span key={t.id} className={`crown-pill ${t.zoeira ? 'zoeira' : ''}`}>{t.icon} {t.name}</span>)}
+          </div>
         )}
 
         {editing && (

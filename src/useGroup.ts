@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  activeRules, computeKingdoms, computeStats, earnedMedals, levelFromXP, scoreActivities, scoreWorkouts,
+  activeRules, computeKingdoms, ruleState, computeStats, earnedMedals, levelFromXP, scoreActivities, scoreWorkouts,
   tierFor, weeklyChampions, type ActiveRule, type Kingdom, type Medal, type ScoredActivity,
   type ScoredWorkout, type UserStats,
 } from './game'
 import { store } from './storage'
-import type { Activity, CustomExercise, Group, Member, Reaction, RuleProposal, Workout } from './types'
+import { trophyStandings } from './trophies'
+import type { Activity, CustomExercise, Group, Member, Reaction, RuleProposal, Trophy, Workout } from './types'
 
 export interface Player {
   profile: Member
@@ -16,6 +17,7 @@ export interface Player {
   tier: ReturnType<typeof tierFor>
   medals: Medal[]
   kingdoms: Kingdom[]
+  trophies: Trophy[] // troféus que a pessoa tem agora
 }
 
 export interface GroupData {
@@ -23,9 +25,18 @@ export interface GroupData {
   workouts: Workout[]
   rules: RuleProposal[]
   activities: Activity[]
+  trophies: Trophy[]
 }
 
-export function buildPlayers(d: GroupData): { players: Player[]; kingdoms: Kingdom[]; active: ActiveRule[] } {
+/** Troféus visíveis: some os que tiveram remoção aprovada em votação */
+export function liveTrophies(d: GroupData) {
+  const removed = new Set(
+    d.rules.filter((r) => r.kind === 'remove-trophy' && ruleState(r, d.members).status === 'approved').map((r) => r.targetId),
+  )
+  return d.trophies.filter((t) => !removed.has(t.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+}
+
+export function buildPlayers(d: GroupData): { players: Player[]; kingdoms: Kingdom[]; active: ActiveRule[]; trophies: Trophy[] } {
   const active = activeRules(d.rules, d.members)
   const byUser = new Map<string, ScoredWorkout[]>()
   const actsByUser = new Map<string, ScoredActivity[]>()
@@ -39,7 +50,7 @@ export function buildPlayers(d: GroupData): { players: Player[]; kingdoms: Kingd
   ]
   const wins = weeklyChampions(events)
   const kingdoms = computeKingdoms(byUser)
-  const players = d.members.map((profile) => {
+  const players: Player[] = d.members.map((profile) => {
     const scored = byUser.get(profile.id) ?? []
     const activities = actsByUser.get(profile.id) ?? []
     const mine = kingdoms.filter((k) => k.userId === profile.id)
@@ -49,15 +60,19 @@ export function buildPlayers(d: GroupData): { players: Player[]; kingdoms: Kingd
     const level = levelFromXP(stats.xp)
     return {
       profile, scored, activities, stats, level, tier: tierFor(level.level),
-      medals: earnedMedals(stats), kingdoms: mine,
+      medals: earnedMedals(stats), kingdoms: mine, trophies: [],
     }
   })
-  return { players, kingdoms, active }
+  const trophies = liveTrophies(d)
+  for (const t of trophies) {
+    for (const h of trophyStandings(t, players).holders) h.trophies.push(t)
+  }
+  return { players, kingdoms, active, trophies }
 }
 
 export function useGroup(groupCode: string) {
   const [group, setGroup] = useState<Group | null>(null)
-  const [data, setData] = useState<GroupData>({ members: [], workouts: [], rules: [], activities: [] })
+  const [data, setData] = useState<GroupData>({ members: [], workouts: [], rules: [], activities: [], trophies: [] })
   const [reactions, setReactions] = useState<Reaction[]>([])
   const [customExercises, setCustom] = useState<CustomExercise[]>([])
   const [loading, setLoading] = useState(true)
@@ -65,7 +80,7 @@ export function useGroup(groupCode: string) {
 
   const reload = useCallback(async () => {
     try {
-      const [g, members, workouts, reacts, rules, activities, custom] = await Promise.all([
+      const [g, members, workouts, reacts, rules, activities, custom, trophies] = await Promise.all([
         store.getGroup(groupCode),
         store.getMembers(groupCode),
         store.getWorkouts(groupCode),
@@ -73,8 +88,9 @@ export function useGroup(groupCode: string) {
         store.getRules(groupCode),
         store.getActivities(groupCode),
         store.getCustomExercises(groupCode),
+        store.getTrophies(groupCode),
       ])
-      const d = { members, workouts, rules, activities }
+      const d = { members, workouts, rules, activities, trophies }
       setGroup(g)
       setData(d)
       setReactions(reacts)

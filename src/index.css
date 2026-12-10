@@ -322,3 +322,22 @@ button.card { width: 100%; text-align: left; }
 .medal.zoeira .medal-icon { border-style: dotted; }
 .feed-item.compact { padding: 12px 16px; }
 @media (max-width: 380px) { .row3 { grid-template-columns: 1fr 1fr; } }
+
+/* ---- Troféus ---- */
+.trophy-list { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.trophy { background: var(--card2); border-radius: 12px; border: 1px solid transparent; }
+.trophy.me { border-color: #facc15; }
+.trophy.zoeira { background: repeating-linear-gradient(-45deg, color-mix(in srgb, #f472b6 8%, var(--card2)) 0 10px, var(--card2) 10px 20px); }
+.trophy-main { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px; text-align: left; }
+.trophy-main small { display: block; }
+.trophy-icon { font-size: 1.7rem; }
+.trophy-holder { display: flex; flex-direction: column; align-items: flex-end; text-align: right; min-width: 70px; }
+.trophy-holder span { font-size: 1.2rem; }
+.trophy-holder small { font-size: .72rem; }
+.trophy-detail { padding: 0 10px 10px; display: flex; flex-direction: column; gap: 8px; }
+.trophy-detail ol { margin: 0; padding-left: 22px; font-size: .88rem; display: flex; flex-direction: column; gap: 4px; }
+.trophy-detail li { display: list-item; }
+.trophy-detail li > * { margin-right: 8px; }
+.trophy-detail li.me { color: var(--accent); }
+.crown-pill.zoeira { color: #f472b6; background: rgba(244, 114, 182, .12); }
+select { font: inherit; color: var(--text); background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; width: 100%; }

@@ -8,7 +8,7 @@ import {
 } from 'firebase/firestore/lite'
 import { FIREBASE_CONFIG } from './firebaseConfig'
 import type {
-  Account, Activity, CustomExercise, Group, Member, Reaction, RuleProposal, Workout,
+  Account, Activity, CustomExercise, Group, Member, Reaction, RuleProposal, Trophy, Workout,
 } from './types'
 
 /* ============================================================
@@ -57,6 +57,10 @@ export interface Store {
 
   getCustomExercises(code: string): Promise<CustomExercise[]>
   addCustomExercise(code: string, e: CustomExercise): Promise<void>
+
+  getTrophies(code: string): Promise<Trophy[]>
+  saveTrophy(code: string, t: Trophy): Promise<void>
+  deleteTrophy(code: string, id: string): Promise<void>
 }
 
 export const uid = () =>
@@ -157,6 +161,14 @@ function firebaseStore(): Store {
     async addCustomExercise(code, e) {
       await setDoc(doc(g(code, 'exercicios'), e.id), clean(e))
     },
+
+    getTrophies: (code) => list<Trophy>(code, 'trofeus'),
+    async saveTrophy(code, t) {
+      await setDoc(doc(g(code, 'trofeus'), t.id), clean(t))
+    },
+    async deleteTrophy(code, id) {
+      await deleteDoc(doc(g(code, 'trofeus'), id))
+    },
   }
 }
 
@@ -173,6 +185,7 @@ type LocalDB = {
     rules: Record<string, RuleProposal>
     activities: Record<string, Activity>
     exercises: Record<string, CustomExercise>
+    trophies?: Record<string, Trophy>
   }>
 }
 const KEY = 'levelup-local-v2'
@@ -283,6 +296,9 @@ function localStore(): Store {
     async deleteActivity(code, id) { mut((db) => { delete grp(db, code).activities[id] }) },
     async getCustomExercises(code) { return Object.values(grp(load(), code).exercises) },
     async addCustomExercise(code, e) { mut((db) => { grp(db, code).exercises[e.id] = e }) },
+    async getTrophies(code) { return Object.values(grp(load(), code).trophies ?? {}) },
+    async saveTrophy(code, t) { mut((db) => { const x = grp(db, code); x.trophies = { ...x.trophies, [t.id]: clean(t) } }) },
+    async deleteTrophy(code, id) { mut((db) => { delete grp(db, code).trophies?.[id] }) },
   }
 }
 

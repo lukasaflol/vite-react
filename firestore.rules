@@ -84,7 +84,7 @@ service cloud.firestore {
         allow create: if isMember(code)
           && request.resource.data.id == id
           && request.resource.data.proposedBy == request.auth.uid
-          && request.resource.data.kind in ['add', 'remove']
+          && request.resource.data.kind in ['add', 'remove', 'remove-trophy']
           && request.resource.data.unitsPerXp is number && request.resource.data.unitsPerXp > 0
           && request.resource.data.dailyCap is number && request.resource.data.dailyCap >= 1 && request.resource.data.dailyCap <= 100
           && request.resource.data.votes.keys().hasOnly([request.auth.uid]);
@@ -101,6 +101,21 @@ service cloud.firestore {
           && request.resource.data.amount is number && request.resource.data.amount > 0 && request.resource.data.amount <= 1440;
         allow update: if false;
         allow delete: if isMember(code) && wasMine();
+      }
+
+      // Troféus criados pelo grupo (não dão XP). Qualquer membro cria; só quem criou apaga.
+      // Os outros propõem remoção por votação (regras/{id} com kind 'remove-trophy').
+      match /trofeus/{id} {
+        allow read: if isMember(code);
+        allow create: if isMember(code)
+          && request.resource.data.id == id
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.name is string && request.resource.data.name.size() <= 30
+          && request.resource.data.metric is string
+          && request.resource.data.minWorkouts is number
+          && request.resource.data.minWorkouts >= 0 && request.resource.data.minWorkouts <= 10;
+        allow update: if false;
+        allow delete: if isMember(code) && resource.data.createdBy == request.auth.uid;
       }
 
       // Exercícios criados pelo grupo (além do catálogo padrão)

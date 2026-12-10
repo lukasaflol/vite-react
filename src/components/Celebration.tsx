@@ -9,6 +9,7 @@ export interface CelebrationData {
   newMedals: Medal[]
   prs: { name: string; weight: number }[]
   newKingdoms: string[]
+  newTrophies: string[]
   streak: number
 }
 
@@ -37,6 +38,13 @@ export default function Celebration({ data, onClose }: { data: CelebrationData; 
           <div className="cel-block">
             <h4>👑 Nova coroa!</h4>
             {data.newKingdoms.map((k) => <div key={k}>Você é o <b>Rei do {k}</b></div>)}
+          </div>
+        )}
+
+        {data.newTrophies.length > 0 && (
+          <div className="cel-block">
+            <h4>🏆 Troféu conquistado!</h4>
+            {data.newTrophies.map((t) => <div key={t}><b>{t}</b></div>)}
           </div>
         )}
 

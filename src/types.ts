@@ -59,8 +59,8 @@ export interface Vote {
 /** Proposta de regra extra (ou de remoção de uma regra) votada pelo grupo */
 export interface RuleProposal {
   id: string
-  kind: 'add' | 'remove'
-  targetId?: string // quando kind = 'remove'
+  kind: 'add' | 'remove' | 'remove-trophy'
+  targetId?: string // regra (remove) ou troféu (remove-trophy) a remover
   name: string
   icon: string
   unit: string // ex.: 'min', 'páginas'
@@ -84,4 +84,20 @@ export interface CustomExercise {
   id: string
   name: string
   createdBy: string
+}
+
+export type TrophyPeriod = 'all' | 'month' | 'week'
+
+/** Troféu criado pelo grupo: fica com quem lidera a condição. Não dá XP. */
+export interface Trophy {
+  id: string
+  name: string
+  icon: string
+  metric: string // id em TROPHY_METRICS
+  exercise?: string // para condições por exercício
+  period: TrophyPeriod
+  minWorkouts: number // 0 a 10
+  zoeira: boolean
+  createdBy: string
+  createdAt: string
 }
